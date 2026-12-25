@@ -492,21 +492,23 @@ export class HistoryTools {
     }
     if (!more) result.nextCursor = null;
     // File reads yield. Recheck reset and message existence before any content leaves the process.
-    if (result.messages.length > 0) {
-      const messageIds = result.messages.map((entry) => entry.messageId);
-      const checked = yield* toolStep(() =>
-        store.database.readAgentHistory(agentId, threadId, { messageIds, limit: messageIds.length }),
-      );
-      const original = new Map(page.messages.map((row) => [row.message.id, row.message]));
-      const current = new Map(checked.messages.map((row) => [row.message.id, row.message]));
-      if (
-        checked.resetMessageId !== page.resetMessageId ||
-        checked.messages.length !== messageIds.length ||
-        messageIds.some(
-          (id) => !current.has(id) || JSON.stringify(current.get(id)) !== JSON.stringify(original.get(id)),
-        )
-      )
-        throw new Error(sourceText("error.agent.historyUnavailable"));
+    const original = new Map(page.messages.map((row) => [row.message.id, JSON.stringify(row.message)]));
+    const messageIds = result.messages.map((entry) => entry.messageId);
+    const recheck = (selection: { messageId: string } | { messageIds: readonly string[] }, ids: readonly string[]) =>
+      toolStep(() => {
+        const checked = store.database.readAgentHistory(agentId, threadId, { ...selection, limit: ids.length });
+        const current = new Map(checked.messages.map((row) => [row.message.id, JSON.stringify(row.message)]));
+        return (
+          checked.resetMessageId === page.resetMessageId &&
+          checked.messages.length === ids.length &&
+          ids.every((id) => current.has(id) && current.get(id) === original.get(id))
+        );
+      });
+    // One read can only accept the page. The check of each message decides every other case.
+    const unchanged =
+      messageIds.length > 1 && (yield* recheck({ messageIds }, messageIds).pipe(Effect.orElseSucceed(() => false)));
+    for (const messageId of unchanged ? [] : messageIds) {
+      if (!(yield* recheck({ messageId }, [messageId]))) throw new Error(sourceText("error.agent.historyUnavailable"));
     }
     if (JSON.stringify(openBotToolResult(result)).length > maximum)
       throw new Error(sourceText("error.agent.historyUnavailable"));
