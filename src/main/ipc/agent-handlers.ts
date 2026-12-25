@@ -315,6 +315,7 @@ import type { DashboardService } from "../dashboard-service";
 import type { NotificationChat } from "../desktop-notifications";
 import type { HostService } from "../host-service";
 import type { LibraryFoldersService } from "../library-folders-service";
+import { localQueueWindow } from "../local-queue-window";
 import type { CreditAsksControl } from "../media-approval-credits-preference-store";
 import { runMessageDelete } from "../message-delete-refusal";
 import { type MessageLinkRelay, openMessageLink } from "../message-link-relay";
@@ -1825,7 +1826,7 @@ export function agentIpcHandlers({
           ),
       }),
       listQueue: scopedHandler(parseAgentId, {
-        local: (agentId) => service.listQueue(agentId),
+        local: (agentId) => localQueueWindow(service.listQueue(agentId)),
         remote: (agentId, serverId) =>
           runCauseEffect(
             remoteServers.sync.settledOrRequest(
