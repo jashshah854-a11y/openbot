@@ -20,6 +20,7 @@ export const ROUTINE_TABLES = {
     runInColumn: true,
     checkScriptColumn: true,
     endTimeColumns: true,
+    runStatusIndex: true,
   },
   channel: {
     ownerKind: "channel",
@@ -38,5 +39,6 @@ export const ROUTINE_TABLES = {
     runInColumn: false,
     checkScriptColumn: false,
     endTimeColumns: false,
+    runStatusIndex: false,
   },
 } satisfies { [Kind in RoutineTables["ownerKind"]]: RoutineTables & { ownerKind: Kind } };

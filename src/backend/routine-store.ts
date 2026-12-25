@@ -77,6 +77,7 @@ export interface RoutineTables {
   runInColumn: boolean;
   checkScriptColumn: boolean;
   endTimeColumns: boolean;
+  runStatusIndex: boolean;
 }
 
 export interface OwnedRoutine extends RoutineFields {
@@ -944,7 +945,8 @@ export class RoutineStore {
         this.database.connection
           .prepare(
             `SELECT trigger_id, MIN(scheduled_for) AS first_missed FROM ${this.tables.runTable}
-             WHERE trigger_id IS NOT NULL AND ${MISSED_AHEAD} GROUP BY trigger_id`,
+             WHERE ${this.tables.runStatusIndex ? "status = 'cancelled' AND +trigger_id" : "trigger_id"} IS NOT NULL
+               AND ${MISSED_AHEAD} GROUP BY trigger_id`,
           )
           .all(now.toISOString()),
       ).map((row) => [requiredStringColumn(row, "trigger_id"), requiredStringColumn(row, "first_missed")]),
@@ -1132,15 +1134,28 @@ export class RoutineStore {
   }
 
   #latestScheduledRun(triggerId: string, from: string, through: string, includeSkippedRange = false): string | null {
-    const end = includeSkippedRange ? "COALESCE(missed_until, scheduled_for)" : "scheduled_for";
-    const row = this.database.connection
+    const { runStatusIndex, runTable } = this.tables;
+    const db = this.database.connection;
+    const latestRun = db
       .prepare(
-        `SELECT MAX(${end}) AS last_time FROM ${this.tables.runTable}
-         WHERE trigger_id = ? AND run_kind = 'scheduled' AND scheduled_for <= ?`,
+        `SELECT MAX(scheduled_for) AS last_time FROM ${runTable}
+         WHERE trigger_id = ? AND run_kind = 'scheduled' AND scheduled_for BETWEEN ? AND ?`,
       )
-      .get(triggerId, through);
-    if (!isDynamicRecord(row) || !isString(row.last_time) || row.last_time < from) return null;
-    return row.last_time > through ? through : row.last_time;
+      .get(triggerId, from, through);
+    const last = isDynamicRecord(latestRun) && isString(latestRun.last_time) ? latestRun.last_time : null;
+    if (!includeSkippedRange || last === through) return last;
+    // A skipped range can start long before `from` and end after it. Skipped runs are always stored as cancelled, so
+    // the status index finds them. The unary plus keeps SQLite from reading every past run of the trigger instead.
+    const skipped = runStatusIndex ? "status = 'cancelled' AND +trigger_id = ?" : "trigger_id = ?";
+    const latestSkipped = db
+      .prepare(
+        `SELECT MAX(missed_until) AS last_time FROM ${runTable}
+         WHERE ${skipped} AND run_kind = 'scheduled' AND scheduled_for <= ? AND missed_until >= ?`,
+      )
+      .get(triggerId, through, from);
+    if (!isDynamicRecord(latestSkipped) || !isString(latestSkipped.last_time)) return last;
+    if (latestSkipped.last_time >= through) return through;
+    return last && last > latestSkipped.last_time ? last : latestSkipped.last_time;
   }
 
   #skipOccurrenceRow(routine: OwnedRoutine, due: Date, scheduledFor: Date, nextRunAt: Date, reason: string): void {
