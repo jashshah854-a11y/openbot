@@ -492,15 +492,19 @@ export class HistoryTools {
     }
     if (!more) result.nextCursor = null;
     // File reads yield. Recheck reset and message existence before any content leaves the process.
-    for (const entry of result.messages) {
+    if (result.messages.length > 0) {
+      const messageIds = result.messages.map((entry) => entry.messageId);
       const checked = yield* toolStep(() =>
-        store.database.readAgentHistory(agentId, threadId, { messageId: entry.messageId, limit: 1 }),
+        store.database.readAgentHistory(agentId, threadId, { messageIds, limit: messageIds.length }),
       );
+      const original = new Map(page.messages.map((row) => [row.message.id, row.message]));
+      const current = new Map(checked.messages.map((row) => [row.message.id, row.message]));
       if (
         checked.resetMessageId !== page.resetMessageId ||
-        checked.messages.length !== 1 ||
-        JSON.stringify(checked.messages[0]?.message) !==
-          JSON.stringify(page.messages.find((row) => row.message.id === entry.messageId)?.message)
+        checked.messages.length !== messageIds.length ||
+        messageIds.some(
+          (id) => !current.has(id) || JSON.stringify(current.get(id)) !== JSON.stringify(original.get(id)),
+        )
       )
         throw new Error(sourceText("error.agent.historyUnavailable"));
     }

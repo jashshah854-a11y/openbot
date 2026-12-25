@@ -11,12 +11,14 @@ import {
   databaseRows,
   decodeConversationMessageJson,
   optionalStringColumn,
+  placeholders,
   requiredStringColumn,
 } from "./database-rows";
 
 export interface AgentHistorySelection {
   before?: string;
   messageId?: string;
+  messageIds?: readonly string[];
   author?: string;
   limit: number;
 }
@@ -66,6 +68,7 @@ export class AgentHistoryQueries {
         AND COALESCE(json_extract(message_json, '$.delivery.status'), 'completed') IN ('completed', 'failed', 'interrupted')
         AND (? IS NULL OR author = ?)
         AND (? IS NULL OR message_id = ?)
+        ${selection.messageIds ? `AND message_id IN (${placeholders(selection.messageIds)})` : ""}
         AND (? IS NULL OR (${ORDER_KEY_COLUMNS}) < (SELECT ${ORDER_KEY_COLUMNS} FROM allowed WHERE message_id = ?))
       ORDER BY ${ORDER_KEY_DESC} LIMIT ?`)
         .all(
@@ -75,6 +78,7 @@ export class AgentHistoryQueries {
           selection.author ?? null,
           selection.messageId ?? null,
           selection.messageId ?? null,
+          ...(selection.messageIds ?? []),
           selection.before ?? null,
           selection.before ?? null,
           selection.limit,
