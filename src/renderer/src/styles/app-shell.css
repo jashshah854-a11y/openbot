@@ -2773,7 +2773,12 @@ textarea {
   overflow: hidden;
 }
 
+.agent-avatar-custom > * {
+  grid-area: 1 / 1;
+}
+
 .agent-avatar-custom > img,
+.agent-avatar-custom > canvas,
 .composer-mention-avatar > img {
   display: block;
   width: 100%;

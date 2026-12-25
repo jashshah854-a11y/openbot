@@ -69,6 +69,8 @@ const ACTIVITY_HOLD_MS = 1_400;
 
 const PHOTO_BREATHE = "0.03";
 
+const HIDDEN_STILL_PIXELS = 64;
+
 const PLUSH_BODY_STYLE = { transform: "scale(1.15)" } as const;
 
 const avatarSizeListeners = new WeakMap<Element, (size: number) => void>();
@@ -202,7 +204,37 @@ export function AgentAvatar(props: AgentAvatarProps) {
 }
 
 function AvatarImage(props: { url: string | null; onFailed: () => void }) {
-  return <img src={props.url ?? ""} alt="" draggable={false} onError={() => props.onFailed()} />;
+  let image: HTMLImageElement | undefined;
+  const ambientMotion = useAmbientMotion();
+  const [loadedUrl, setLoadedUrl] = createSignal<string | null>(null);
+  const stillUrl = () => (!ambientMotion() && loadedUrl() === props.url ? props.url : null);
+  return (
+    <>
+      <img
+        ref={image}
+        src={props.url ?? ""}
+        alt=""
+        draggable={false}
+        style={{ visibility: stillUrl() ? "hidden" : undefined }}
+        onLoad={() => setLoadedUrl(props.url)}
+        onError={() => props.onFailed()}
+      />
+      <Show when={stillUrl()} keyed>
+        <canvas ref={(canvas) => image && drawStill(canvas, image)} />
+      </Show>
+    </>
+  );
+}
+
+function drawStill(canvas: HTMLCanvasElement, image: HTMLImageElement) {
+  const side = Math.round(image.clientWidth * window.devicePixelRatio) || HIDDEN_STILL_PIXELS;
+  const scale = side / Math.min(image.naturalWidth, image.naturalHeight);
+  canvas.width = Math.round(image.naturalWidth * scale);
+  canvas.height = Math.round(image.naturalHeight * scale);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) return;
+  context.imageSmoothingQuality = "medium";
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
 }
 
 function GeneratedAvatar(props: {
