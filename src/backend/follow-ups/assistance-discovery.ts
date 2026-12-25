@@ -168,7 +168,12 @@ const runReview = Effect.fn("Assistance.review")(function* (
   const investigation = !!detail;
   if (!model?.available(input.agent, choice.model)) return "provider" as const;
   if (!options.spare(input.agent.id)) return "capacity" as const;
-  if (reserveBlocksReview(choice.remainingPercent, saved.settings.reservePercent)) return "reserve" as const;
+  if (saved.settings.reservePercent > 0 && model.readUsage) {
+    yield* model.readUsage(input.agent);
+    if (!input.current()) return null;
+  }
+  const remainingPercent = model.describe(input.agent)?.remainingPercent ?? null;
+  if (reserveBlocksReview(remainingPercent, saved.settings.reservePercent)) return "reserve" as const;
   const stopped = saved.stopped.includes(opportunity.kind);
   const pair = stopped ? null : conflictReview(input, opportunity, options.redact);
   const body = stopped

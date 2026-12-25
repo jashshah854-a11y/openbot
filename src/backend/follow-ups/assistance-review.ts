@@ -52,6 +52,7 @@ export interface AssistanceRequest {
 
 export interface AssistanceModel {
   describe(agent: AgentSummary): { model: string; remainingPercent: number | null } | null;
+  readUsage?(agent: AgentSummary): Effect.Effect<void>;
   available(agent: AgentSummary, model: string): boolean;
   generate(request: AssistanceRequest): Effect.Effect<string, unknown>;
   measured(agentId: string, sessionId: string, since: string): MeasuredUsage | null;
@@ -78,7 +79,7 @@ export function assistanceChoice(agent: AgentSummary, adapter: AssistanceModel):
 export function assistanceModel(
   options: FollowUpModel,
   usage: AgentUsage,
-  policy: Pick<AssistanceModel, "describe" | "available">,
+  policy: Pick<AssistanceModel, "describe" | "readUsage" | "available">,
 ): AssistanceModel {
   return {
     ...policy,

@@ -1228,6 +1228,7 @@ export class ProviderRuntime implements ProviderPort {
   ) {
     this.#clients.delete(provider);
     this.#released.add(provider);
+    this.#usageGates.get(provider)?.expectChange();
     if (idle) this.#stoppedForIdleness.add(provider);
     else this.#stoppedForIdleness.delete(provider);
     this.#startFailures.delete(provider);
@@ -1501,6 +1502,7 @@ export class ProviderRuntime implements ProviderPort {
                 const kept = this.#lastUsage.get(provider);
                 return kept !== undefined && usageWindowResetSince(kept, readAt);
               },
+              idleReading: () => this.#idleUsageReading(provider),
               retriesSoon: asksForAccountVerification,
             })
             .pipe(
@@ -1836,6 +1838,14 @@ export class ProviderRuntime implements ProviderPort {
 
   #retryUsageAfterRecovery(provider: AgentProvider): void {
     if (requireProviderDriver(provider).retriesUsageAfterRecovery) this.#usageGates.get(provider)?.endFailureWait();
+  }
+
+  #idleUsageReading(provider: AgentProvider): string | undefined {
+    if (!this.#releasedUsageCli(provider) || this.#usageReadFailed.has(provider)) return undefined;
+    for (const confined of this.#confined.values()) if (confined.client.provider === provider) return undefined;
+    const kept = this.#lastUsage.get(provider);
+    if (!kept) return undefined;
+    return JSON.stringify(kept, (key, value) => (key === "resetsAt" ? undefined : value));
   }
 
   #usageGate(provider: AgentProvider): UsageReadGate {
@@ -2639,8 +2649,15 @@ export class ProviderRuntime implements ProviderPort {
     this.#providerAccounts?.setRemoving(provider, accountId, removing);
   }
 
+  currentUsage(only?: AgentProvider): Effect.Effect<AccountUsage, ProviderOperationFailed> {
+    return Effect.suspend(() => {
+      for (const [provider, gate] of this.#usageGates) if (only === undefined || provider === only) gate.expectChange();
+      return this.usage(undefined, only);
+    });
+  }
+
   readPoolUsage(provider: AgentProvider): Effect.Effect<void> {
-    return this.usage(undefined, provider).pipe(Effect.ignore);
+    return this.currentUsage(provider).pipe(Effect.ignore);
   }
 
   readonly removeProviderAccount = Effect.fn("ProviderRuntime.removeProviderAccount")(function* (
@@ -3807,6 +3824,7 @@ export class ProviderRuntime implements ProviderPort {
   ) {
     yield* providerStep(() => {
       if (this.#confined.get(agentId) === confined) this.#confined.delete(agentId);
+      this.#usageGates.get(confined.client.provider)?.expectChange();
       this.#conversation.unloadClientThreads(confined.client);
     });
     yield* confined.client.stop().pipe(Effect.catch(() => Effect.void));
@@ -3818,6 +3836,7 @@ export class ProviderRuntime implements ProviderPort {
     if (!entry) return false;
     const [agentId] = entry;
     this.#confined.delete(agentId);
+    this.#usageGates.get(client.provider)?.expectChange();
     if (this.#hooks.isStopping()) return true;
     Effect.runFork(client.stop().pipe(Effect.ignore, Effect.forkIn(this.#scope)));
     this.#conversation.unloadClientThreads(client);

@@ -10,7 +10,7 @@ import { ServerMenu } from "@openbot/ui/features/servers/ServerMenu";
 import { waitsForIdleInstall } from "@openbot/ui/features/updates/update-status";
 import { PageRail, type PageRailPage } from "@openbot/ui/features/window/PageRail";
 import { useText } from "@openbot/ui/text";
-import { createEffect, createMemo, Show } from "solid-js";
+import { createEffect, createMemo, Show, untrack } from "solid-js";
 import { appPort } from "../../app-port";
 import { useLayout } from "../../layout";
 import { AgentUsagePanel, LibraryPanel, WorkflowsPage } from "../../lazy-views";
@@ -47,6 +47,7 @@ import { usePlanLimitRows } from "../usage/plan-limit-rows";
 import { useUsage } from "../usage/usage-context";
 import { usagePort } from "../usage/usage-port";
 import { prefetchUsageReport, USAGE_WARM_UP_DELAY_MS } from "../usage/usage-report-cache";
+import { createUsageViewRefresh } from "../usage/usage-view-refresh";
 import { createWorkflowMediaCredits } from "../workflows/workflow-media-credits";
 import { desktopMediaCredits } from "../workflows/workflows-port";
 import { useWrapped } from "../wrapped/wrapped-context";
@@ -97,6 +98,7 @@ export function WorkspacePageRail(props: { hidden: boolean }) {
     await Promise.all([refreshHostAccountUsage(), key && auth.refreshAccountUsage(key)]);
     if (failed) throw new Error(text.t("account.usage.readFailed"));
   }
+  const usageView = createUsageViewRefresh({ target: readyUsageServerId, refresh: refreshUsage });
   const mediaCredits = createWorkflowMediaCredits(
     () => (windowPage.page() === "workflows" ? usage.state.serverId : null),
     desktopMediaCredits,
@@ -211,6 +213,12 @@ export function WorkspacePageRail(props: { hidden: boolean }) {
     }
     return page === "pricing" ? null : page;
   };
+  createEffect(
+    () => (current() === "providers" ? readyUsageServerId() : undefined),
+    (serverId) => {
+      if (serverId) untrack(() => usageView.viewAll(usageRows()));
+    },
+  );
   return (
     <PageRail
       hidden={props.hidden}
@@ -218,7 +226,8 @@ export function WorkspacePageRail(props: { hidden: boolean }) {
       pinned={layout.railPinned()}
       onPinChange={layout.setRailPinned}
       usageRows={usageRows()}
-      onRefreshUsage={refreshUsage}
+      onRefreshUsage={usageView.refresh}
+      onViewUsage={usageView.view}
       usagePace={{ shown: layout.usagePaceShown(), onChange: layout.setUsagePaceShown }}
       customAgentUsage={localAgentUsage()}
       serverResources={serverResources()}
