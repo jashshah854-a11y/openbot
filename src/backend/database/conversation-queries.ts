@@ -228,7 +228,7 @@ export class ConversationQueries {
       databaseRows(
         this.#core.connection
           .prepare(
-            `SELECT message_json FROM projection_thread_messages
+            `SELECT message_json FROM projection_thread_messages INDEXED BY thread_messages_turn
                WHERE thread_id = ? AND turn_id = ? ORDER BY created_at, ordinal, message_id`,
           )
           .all(threadId, turnId),
@@ -554,7 +554,7 @@ export class ConversationQueries {
     return databaseRows(
       this.#core
         .statement(
-          `SELECT message_json FROM projection_thread_messages
+          `SELECT message_json FROM projection_thread_messages INDEXED BY thread_messages_turn
            WHERE thread_id = ? AND turn_id = ? AND item_type = ?
            AND EXISTS (SELECT 1 FROM projection_threads AS owner WHERE owner.thread_id = projection_thread_messages.thread_id AND owner.agent_id = ?)
            ORDER BY created_at DESC, ordinal DESC, message_id DESC
