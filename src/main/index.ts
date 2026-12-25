@@ -170,6 +170,7 @@ import {
   setAboveAppsXWayland,
   takeXWaylandRestartMarker,
 } from "./linux-wayland-output";
+import { withLocalQueueWindow } from "./local-queue-window";
 import {
   LOCAL_SERVER_DAMAGED_DATABASE_EXIT_CODE,
   openLocalServerControl,
@@ -1971,7 +1972,7 @@ if (!hasSingleInstanceLock) {
           "local",
           event.type === "agent-tasks-changed"
             ? { ...event, snapshot: host.tasksForCurrentReader(event.snapshot) }
-            : event,
+            : withLocalQueueWindow(event),
         );
         switch (event.type) {
           case "error":

@@ -5593,7 +5593,7 @@ export class MailboxStore {
     return {
       ...publicDelivery,
       ...(steerFallback && delivery.status === "queued" ? { steerFallback } : {}),
-      sender: structuredClone(message.sender),
+      sender: { ...message.sender },
       text: message.text,
       attachments: message.attachments.map(toAttachmentSummary),
       replyToMessageId: message.replyToMessageId,
