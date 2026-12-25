@@ -71,6 +71,8 @@ const PHOTO_BREATHE = "0.03";
 
 const HIDDEN_STILL_PIXELS = 64;
 
+const STILL_AFTER_MS = 30_000;
+
 const PLUSH_BODY_STYLE = { transform: "scale(1.15)" } as const;
 
 const avatarSizeListeners = new WeakMap<Element, (size: number) => void>();
@@ -207,7 +209,14 @@ function AvatarImage(props: { url: string | null; onFailed: () => void }) {
   let image: HTMLImageElement | undefined;
   const ambientMotion = useAmbientMotion();
   const [loadedUrl, setLoadedUrl] = createSignal<string | null>(null);
-  const stillUrl = () => (!ambientMotion() && loadedUrl() === props.url ? props.url : null);
+  const [rested, setRested] = createSignal(false);
+  createEffect(ambientMotion, (moving) => {
+    setRested(false);
+    if (moving) return;
+    const timer = window.setTimeout(() => setRested(true), STILL_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  });
+  const stillUrl = () => (!ambientMotion() && rested() && loadedUrl() === props.url ? props.url : null);
   return (
     <>
       <img
