@@ -13,6 +13,9 @@ const ROLE_RANK_SQL = `CASE
 
 const STEERED_SQL = "json_extract(message_json, '$.steered') IS 1";
 
+const QUESTION_SQL = "item_type IS 'question_prompt'";
+const SENT_SQL = "json_extract(message_json, '$.exchange.direction') IS 'outgoing'";
+
 type OrderScope = "thread" | "turn_id" | "message_id";
 
 function refreshOrderSql(scope: OrderScope): string {
@@ -49,6 +52,41 @@ WHERE (message.thread_id, message.message_id) = ($thread, keyed.message_id)
     IS NOT (keyed.group_start, keyed.group_first, keyed.group_id, keyed.turn_rank)`;
 }
 
+// A new message that is later than every other message of its turn changes no key of those messages, and
+// its own keys follow from theirs. That holds only while the message cannot be a steer, a question or a
+// sent message, whose keys need the whole turn. Rank 4 stays on from the message that starts it, but a
+// no-answer notice has rank 4 as its own rank. No row changes when a condition fails, and the caller then
+// refreshes the turn. Each lookup is an index seek, so the cost does not grow with the turn.
+const TURN_KEYS_SQL = `thread_id = $thread AND group_start = turn.group_start
+      AND group_first = turn.group_first AND group_id = turn.group_id`;
+const APPEND_ORDER_SQL = `WITH appended AS (
+  SELECT turn_id, created_at, ordinal, ${ROLE_RANK_SQL} AS role_rank
+  FROM projection_thread_messages
+  WHERE thread_id = $thread AND message_id = $key AND NOT (${QUESTION_SQL}) AND NOT (${SENT_SQL})
+), turn AS (
+  SELECT group_start, group_first, group_id FROM projection_thread_messages INDEXED BY thread_messages_turn
+  WHERE thread_id = $thread AND turn_id = (SELECT turn_id FROM appended) AND message_id <> $key LIMIT 1
+), keyed AS (
+  SELECT turn.*, appended.role_rank, (
+    SELECT item_type IS '${NO_ANSWER_NOTICE_ITEM_TYPE}' FROM projection_thread_messages
+    WHERE ${TURN_KEYS_SQL} AND turn_rank = 4 ORDER BY created_at, ordinal LIMIT 1
+  ) AS notice_first
+  FROM appended, turn
+  WHERE appended.role_rank <> 0 AND NOT EXISTS (
+    SELECT 1 FROM projection_thread_messages INDEXED BY thread_messages_shown_order
+    WHERE ${TURN_KEYS_SQL} AND turn_rank IN (0, 1, 2, 3, 4) AND created_at >= appended.created_at
+      AND (created_at, ordinal) >= (appended.created_at, appended.ordinal)
+  ) AND NOT EXISTS (
+    SELECT 1 FROM projection_thread_messages
+    WHERE thread_id = $thread AND group_start IS NULL AND message_id <> $key
+  )
+)
+UPDATE projection_thread_messages AS message
+SET group_start = keyed.group_start, group_first = keyed.group_first, group_id = keyed.group_id,
+  turn_rank = CASE WHEN keyed.notice_first = 0 THEN 4 ELSE keyed.role_rank END
+FROM keyed
+WHERE message.thread_id = $thread AND message.message_id = $key AND keyed.notice_first IS NOT 1`;
+
 export function refreshThreadOrder(db: DatabaseSync, threadId: string): void {
   cachedStatement(db, refreshOrderSql("thread")).run({ thread: threadId });
 }
@@ -67,7 +105,7 @@ export function readOrderInputs(
   const read = cachedStatement(
     db,
     `SELECT NULLIF(turn_id, '') AS turn,
-       created_at || char(0) || ordinal || char(0) || (${ROLE_RANK_SQL}) || char(0) || (${STEERED_SQL}) AS inputs,
+       json_array(created_at, ordinal, ${ROLE_RANK_SQL}, ${STEERED_SQL}, ${QUESTION_SQL}, ${SENT_SQL}) AS inputs,
        group_id IS NOT NULL AS keyed
      FROM projection_thread_messages WHERE thread_id = ? AND message_id = ?`,
   );
@@ -91,23 +129,24 @@ export function refreshChangedOrder(
   messageIds: readonly string[],
 ): void {
   const after = readOrderInputs(db, threadId, messageIds);
-  const turns = new Set<string>();
+  // The one message that is new in a turn, or null when the turn has another change.
+  const turns = new Map<string, string | null>();
   const singles = new Set<string>();
   for (const messageId of new Set(messageIds)) {
     const previous = before.get(messageId);
     const current = after.get(messageId);
     if (previous && current?.keyed && previous.inputs === current.inputs && previous.turn === current.turn) continue;
-    if (previous?.turn) turns.add(previous.turn);
-    if (current?.turn) turns.add(current.turn);
+    if (previous?.turn) turns.set(previous.turn, null);
+    if (current?.turn) turns.set(current.turn, previous || turns.has(current.turn) ? null : messageId);
     else if (current) singles.add(messageId);
   }
-  const refresh = (scope: Exclude<OrderScope, "thread">, keys: ReadonlySet<string>) => {
-    if (!keys.size) return;
-    const statement = cachedStatement(db, refreshOrderSql(scope));
-    for (const key of keys) statement.run({ thread: threadId, key });
-  };
-  refresh("turn_id", turns);
-  refresh("message_id", singles);
+  const refresh = (scope: Exclude<OrderScope, "thread">, key: string) =>
+    cachedStatement(db, refreshOrderSql(scope)).run({ thread: threadId, key });
+  for (const [turn, appended] of turns) {
+    if (appended && cachedStatement(db, APPEND_ORDER_SQL).run({ thread: threadId, key: appended }).changes) continue;
+    refresh("turn_id", turn);
+  }
+  for (const messageId of singles) refresh("message_id", messageId);
 }
 
 const NEWEST_STORED_TIME_SQL = `SELECT MAX(created_at) AS created_at FROM projection_thread_messages
