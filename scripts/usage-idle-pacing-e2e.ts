@@ -29,6 +29,7 @@ const { ProviderRuntime } = await import("../src/backend/agent/provider-runtime"
 const { AgentStore } = await import("../src/backend/agent-store");
 const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
+const { createUsageViewRefresh } = await import("../src/renderer/src/features/usage/usage-view-refresh");
 const { BUILT_IN_PROVIDER_DRIVERS, NO_PROVIDER_CREDENTIALS } = await import("../src/backend/provider-drivers");
 
 const FAKE_CODEX = `#!/usr/bin/env node
@@ -179,6 +180,12 @@ async function pollUntilRead(limit: number): Promise<{ polls: number; percent: n
   throw new Error(`No usage read in ${limit} polls.`);
 }
 
+async function stayQuiet(minutes: number): Promise<void> {
+  for (let polls = 0; polls < 48; polls += 1) await pollAfter(5);
+  await pollUntilRead(12);
+  for (let waited = 5; waited <= minutes; waited += 5) assert.equal((await pollAfter(5)).started, 0);
+}
+
 function pass(name: string, details: unknown): void {
   report.cases.push({ name, details, passed: true });
 }
@@ -246,6 +253,45 @@ try {
   const reset = await pollAfter(5);
   assert.deepEqual(reset, { started: 1, percent: 0 });
   pass("the first poll after a window resets reads", reset);
+
+  const view = createUsageViewRefresh({
+    target: () => "local",
+    refresh: async (provider) => {
+      assert.equal(provider, "codex");
+      await runCauseEffect(providers.readUsageNow("codex"));
+    },
+  });
+  const openView = async (minutes: number) => {
+    skewMs += minutes * MINUTE;
+    const before = starts();
+    await view.view("codex");
+    return { started: starts() - before, percent: await percent() };
+  };
+  await stayQuiet(40);
+  setState({ usedPercent: 30 });
+  assert.equal(await percent(), 0, "A poll during the longer wait keeps the last reading.");
+  const opened = await openView(0);
+  assert.deepEqual(opened, { started: 1, percent: 30 });
+  setState({ usedPercent: 31 });
+  const again = await openView(3);
+  assert.deepEqual(again, { started: 0, percent: 30 });
+  const later = await openView(3);
+  assert.deepEqual(later, { started: 1, percent: 31 });
+  pass("a view opened after 40 quiet minutes reads once", { opened, again, later });
+
+  await stayQuiet(40);
+  setState({ usedPercent: 85 });
+  assert.equal(providers.remainingForBackground("codex", undefined, MODEL), 69);
+  const beforeDecision = starts();
+  await runCauseEffect(providers.readPoolUsage("codex"));
+  const decision = {
+    started: starts() - beforeDecision,
+    remaining: providers.remainingForBackground("codex", undefined, MODEL),
+  };
+  assert.deepEqual(decision, { started: 1, remaining: 15 });
+  await runCauseEffect(providers.readPoolUsage("codex"));
+  assert.equal(starts() - beforeDecision, 1, "A second decision at once keeps the new reading.");
+  pass("a decision after 40 quiet minutes reads first", decision);
 
   setState({ mode: "slow", usedPercent: 5 });
   skewMs += 5 * MINUTE;

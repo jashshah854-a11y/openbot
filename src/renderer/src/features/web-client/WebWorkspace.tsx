@@ -525,6 +525,7 @@ import { createSidebarAlertCards, SidebarAlertCards } from "../sidebar/SidebarAl
 import { ServerUpgradeOffer } from "../sidebar/server-upgrade-offer";
 import { isReaderAuthor } from "../team/reader-identity";
 import { prefetchUsageReport, USAGE_WARM_UP_DELAY_MS } from "../usage/usage-report-cache";
+import { createUsageViewRefresh } from "../usage/usage-view-refresh";
 import type { ServerVaultOptions } from "../vault/ServerVaultPanel";
 import { createNearWalletStore } from "../vault/stores/near-wallet-store";
 import { createVaultStore } from "../vault/stores/vault-store";
@@ -1374,6 +1375,10 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     ]);
     if (refreshed?.failed) throw new Error(text.t("account.usage.readFailed"));
   }
+  const usageView = createUsageViewRefresh({
+    target: () => (usageReading.usageReady() ? server()?.id : null),
+    refresh: refreshRailUsage,
+  });
   createUsageRefreshPoll({
     target: () => (usageReading.usageReady() ? usageReading.usageTargetKey() : null),
     refreshAtStart: false,
@@ -4105,6 +4110,12 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     if (current === "server-settings") return serverSettingsShownSection() === "providers" ? "providers" : null;
     return current === "pricing" ? null : current;
   };
+  createEffect(
+    () => (railPage() === "providers" && usageReading.usageReady() ? server()?.id : null),
+    (serverId) => {
+      if (serverId) untrack(() => usageView.viewAll(usageRows()));
+    },
+  );
   const settingsKind = (): SettingsKind | null =>
     page() === "settings" ? "personal" : page() === "server-settings" ? "server" : null;
   function openRoutine(routine: ScheduleRoutine): void {
@@ -4244,7 +4255,8 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
               onPinChange={layout.setRailPinned}
               creditModels={creditModels()}
               usageRows={usageRows()}
-              onRefreshUsage={refreshRailUsage}
+              onRefreshUsage={usageView.refresh}
+              onViewUsage={usageView.view}
               usagePace={{ shown: layout.usagePaceShown(), onChange: layout.setUsagePaceShown }}
               serverResources={serverResources()}
               onAgents={showAgentsPage}

@@ -2649,8 +2649,15 @@ export class ProviderRuntime implements ProviderPort {
     this.#providerAccounts?.setRemoving(provider, accountId, removing);
   }
 
+  currentUsage(only?: AgentProvider): Effect.Effect<AccountUsage, ProviderOperationFailed> {
+    return Effect.suspend(() => {
+      for (const [provider, gate] of this.#usageGates) if (only === undefined || provider === only) gate.expectChange();
+      return this.usage(undefined, only);
+    });
+  }
+
   readPoolUsage(provider: AgentProvider): Effect.Effect<void> {
-    return this.usage(undefined, provider).pipe(Effect.ignore);
+    return this.currentUsage(provider).pipe(Effect.ignore);
   }
 
   readonly removeProviderAccount = Effect.fn("ProviderRuntime.removeProviderAccount")(function* (

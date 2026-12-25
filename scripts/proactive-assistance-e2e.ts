@@ -73,6 +73,7 @@ let available = true;
 let failBeforeStart = false;
 let loaded = true;
 let remaining: number | null = 80;
+let usageRead: number | null = null;
 let sharing = false;
 let busy = false;
 let allowed = true;
@@ -193,6 +194,10 @@ function open() {
     turn: () => Effect.die("unexpected full turn"),
     assistance: {
       describe: () => (loaded ? { model, remainingPercent: remaining } : null),
+      readUsage: () =>
+        Effect.sync(() => {
+          if (usageRead !== null) remaining = usageRead;
+        }),
       available: () => available,
       generate: (request) =>
         failBeforeStart
@@ -614,12 +619,14 @@ try {
   assert.equal((await snapshot()).issue, "paused");
   service.serverStatus(owner, { revision: service.serverStatus(owner).revision, included: true });
   await choose({ reservePercent: 20 });
-  remaining = 15;
+  usageRead = 15;
   text = "I need a new specification for project P-350.";
   say(text);
   await fire();
   assert.equal((await snapshot()).issue, "reserve");
   assert.equal(starts.length, held);
+  assert.equal(remaining, 15, "The reserve reads the usage before a review.");
+  usageRead = null;
   remaining = 80;
   available = false;
   await fire(5 * MINUTE);

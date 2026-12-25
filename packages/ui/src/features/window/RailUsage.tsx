@@ -2,7 +2,7 @@ import { ProviderLogo } from "@openbot/brand";
 import { agentProviderName, poolsProviderAccounts } from "@openbot/contracts/ipc";
 import { planLimitWindowKind, usagePaceRemainingPercent } from "@openbot/team-client/plan-limits";
 import { Button, ChartArea, Layers, RefreshCw, toast } from "@openbot/ui";
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { AccountUsageBar, AccountUsagePaceToggle, AccountUsageWindowList } from "../account/AccountUsageDetails";
 import {
@@ -426,7 +426,13 @@ function ProviderSection(props: UsageActions & { rows: Row[]; first: Row; now: n
   );
 }
 
-export function RailUsage(props: UsageActions & { groups: ProviderUsage[]; overflow?: boolean }) {
+export function RailUsage(
+  props: UsageActions & {
+    groups: ProviderUsage[];
+    overflow?: boolean;
+    onView: ((provider: Row["provider"]) => void) | undefined;
+  },
+) {
   const { t } = useText();
   const card = createRailHoverCard();
   const [now, setNow] = createSignal(Date.now());
@@ -443,6 +449,13 @@ export function RailUsage(props: UsageActions & { groups: ProviderUsage[]; overf
         else byProvider.set(row.provider, [row]);
       }
     return [...byProvider.values()];
+  });
+  createEffect(card.open, (open) => {
+    if (!open) return;
+    untrack(() => {
+      for (const provider of new Set(sections().flatMap((rows) => rows.map((row) => row.provider))))
+        props.onView?.(provider);
+    });
   });
   const count = () => props.groups.reduce((sum, group) => sum + group.rows.length, 0);
   const label = () => {

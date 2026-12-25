@@ -1469,6 +1469,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
             }
           );
         },
+        readUsage: (agent) => this.#providers.readPoolUsage(agent.provider),
         available: (agent, model) => {
           const key = { ...runAccountOf(agent), model };
           return (
@@ -3464,7 +3465,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         providerAccounts: (provider) => this.getStatus().providers?.find((row) => row.id === provider)?.accounts,
         providerStatuses: () => this.getStatus().providers ?? [],
         accountUsage: () =>
-          this.getUsage().pipe(
+          this.#providers.currentUsage().pipe(
             Effect.map((usage) => ({ usage, statuses: this.getStatus().providers ?? [] })),
             toToolOperationFailed,
           ),

@@ -297,6 +297,7 @@ export interface PageRailProps {
   onPinChange: (page: PageRailPinnablePage, pinned: boolean) => void;
   usageRows: readonly AccountUsageProviderRow[];
   onRefreshUsage?: ((provider: AccountUsageProviderRow["provider"]) => Promise<void>) | undefined;
+  onViewUsage?: ((provider: AccountUsageProviderRow["provider"]) => void) | undefined;
   usagePace?: AccountUsagePaceChoice | undefined;
   customAgentUsage?: readonly CustomAgentUsageRailRow[] | undefined;
   mediaCredits?: readonly MediaCreditsRailRow[] | undefined;
@@ -713,6 +714,7 @@ export function PageRail(props: PageRailProps) {
                   pace={props.usagePace}
                   onOpen={props.onUsage}
                   onRefresh={props.onRefreshUsage}
+                  onView={props.onViewUsage}
                 />
               )}
             </For>
@@ -723,6 +725,7 @@ export function PageRail(props: PageRailProps) {
                 pace={props.usagePace}
                 onOpen={props.onUsage}
                 onRefresh={props.onRefreshUsage}
+                onView={props.onViewUsage}
               />
             </Show>
             <For each={props.customAgentUsage ?? []} keyed={(row) => row.id}>
