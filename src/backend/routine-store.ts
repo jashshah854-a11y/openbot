@@ -945,7 +945,8 @@ export class RoutineStore {
         this.database.connection
           .prepare(
             `SELECT trigger_id, MIN(scheduled_for) AS first_missed FROM ${this.tables.runTable}
-             WHERE trigger_id IS NOT NULL AND ${MISSED_AHEAD} GROUP BY trigger_id`,
+             WHERE ${this.tables.runStatusIndex ? "status = 'cancelled' AND +trigger_id" : "trigger_id"} IS NOT NULL
+               AND ${MISSED_AHEAD} GROUP BY trigger_id`,
           )
           .all(now.toISOString()),
       ).map((row) => [requiredStringColumn(row, "trigger_id"), requiredStringColumn(row, "first_missed")]),
