@@ -674,6 +674,8 @@ const CLAUDE_MCP_START_WAIT_MS = 30_000;
 
 const CLAUDE_MCP_STUCK_WAIT_MS = 2_000;
 
+const CLAUDE_MCP_STUCK_AFTER_FULL_WAITS = 2;
+
 const CLAUDE_MCP_STATUS_TIMEOUT_MS = 2_000;
 
 const CLAUDE_STEER_BACKGROUND_WAIT_MS = 5_000;
@@ -1023,7 +1025,7 @@ type ClaudeEffortCapability = { supported: ClaudeEffort[]; defaultEffort: Claude
 const queryLogger = createOpenBotLogger("claude-query");
 const lastAuthStatuses = new Map<string, DynamicRecord>();
 
-const stuckMcpServers = new Set<string>();
+const mcpFullWaits = new Map<string, number>();
 
 function claudeSettingSources(
   config: Pick<ThreadConfig, "profileGeneration" | "workspaceOnly">,
@@ -3000,13 +3002,13 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
   ) {
     const settled = yield* Deferred.make<void>();
     const keys = new Map(Object.entries(servers).map(([name, server]) => [name, mcpServerKey(name, server)]));
-    const forgetStuck = Effect.sync(() => {
-      for (const key of keys.values()) stuckMcpServers.delete(key);
+    const forgetFullWaits = Effect.sync(() => {
+      for (const key of keys.values()) mcpFullWaits.delete(key);
     });
     yield* Effect.forkIn(
       this.#connectMcpServers(runtime, keys, settled).pipe(
-        Effect.flatMap((finished) => (finished ? Effect.void : forgetStuck)),
-        Effect.onInterrupt(() => forgetStuck),
+        Effect.flatMap((finished) => (finished ? Effect.void : forgetFullWaits)),
+        Effect.onInterrupt(() => forgetFullWaits),
         Effect.ensuring(Deferred.succeed(settled, undefined)),
       ),
       this.#scope,
@@ -3029,6 +3031,7 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
     let reconnected = false;
     let firstReadAt: number | null = null;
     let released = false;
+    const earlierFullWaits = new Map(mcpFullWaits);
     while (this.#threads.get(runtime.id) === runtime) {
       const read = yield* providerCall(() => query.mcpServerStatus?.() ?? null).pipe(
         Effect.timeoutOption(CLAUDE_MCP_STATUS_TIMEOUT_MS),
@@ -3037,13 +3040,16 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
       if (read === null || (Option.isSome(read) && !Array.isArray(read.value))) return false;
       const startup = Option.isSome(read) ? claudeMcpStartup(read.value, keys) : null;
       const waiting = startup ? new Set([...startup.pending, ...startup.failed]) : null;
-      if (waiting) for (const [name, key] of keys) if (!waiting.has(name)) stuckMcpServers.delete(key);
+      if (waiting) for (const [name, key] of keys) if (!waiting.has(name)) mcpFullWaits.delete(key);
       if (waiting?.size === 0) {
         if (reconnected) queryLogger.info("Claude connected its MCP servers again before an unattended run.");
         return true;
       }
       if (Date.now() >= deadline) {
-        for (const [name, key] of keys) if (waiting?.has(name)) stuckMcpServers.add(key);
+        for (const [name, key] of keys) {
+          const earlier = earlierFullWaits.get(key) ?? 0;
+          if (waiting?.has(name) && (mcpFullWaits.get(key) ?? 0) === earlier) mcpFullWaits.set(key, earlier + 1);
+        }
         if (!released)
           queryLogger.warn("An unattended Claude run starts without some MCP servers.", {
             failed: startup?.failed.length ?? null,
@@ -3056,7 +3062,9 @@ export class ClaudeAgentClient extends EventEmitter<ClientEvents> {
         !released &&
         waiting &&
         firstReadAt !== null &&
-        [...keys].every(([name, key]) => !waiting.has(name) || stuckMcpServers.has(key))
+        [...keys].every(
+          ([name, key]) => !waiting.has(name) || (mcpFullWaits.get(key) ?? 0) >= CLAUDE_MCP_STUCK_AFTER_FULL_WAITS,
+        )
       ) {
         released = true;
         yield* Effect.forkIn(

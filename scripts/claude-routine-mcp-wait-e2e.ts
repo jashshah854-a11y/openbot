@@ -40,14 +40,24 @@ interface Run {
   connectedAtStart: string[];
   connectedLater?: string[];
   workMs?: number;
+  stopAfterMs?: number;
+  copies?: number;
 }
 
 const run = (
   servers: Record<string, Behavior>,
   waitMs: number,
   connectedAtStart: string[] = [],
-  extra: Pick<Run, "header" | "connectedLater" | "workMs"> = {},
+  extra: Omit<Run, "servers" | "waitMs" | "connectedAtStart"> = {},
 ): Run => ({ servers, waitMs, connectedAtStart, ...extra });
+
+const hanging: Behavior = { ...always(forbidden), reconnectMs: NEVER };
+const readyAfterTenSeconds = run({ a: slow(10_000) }, 10_000, ["a"]);
+const failedTwice = (behavior: Behavior, next: Run[]): Run[] => [
+  run({ a: behavior }, FULL_WAIT_MS),
+  run({ a: behavior }, FULL_WAIT_MS),
+  ...next,
+];
 
 const CASES: Record<string, Run[]> = {
   ready: [run({ a: always(connected) }, 0, ["a"]), run({ a: always(connected) }, 0, ["a"])],
@@ -57,40 +67,51 @@ const CASES: Record<string, Run[]> = {
   "needs sign-in": [run({ a: always({ status: "needs-auth" }) }, 0), run({ a: always({ status: "needs-auth" }) }, 0)],
   disabled: [run({ a: always({ status: "disabled" }) }, 0)],
   "failed with 401": [run({ a: always({ status: "failed", error: "HTTP 401 Unauthorized" }) }, 0)],
-  "failed with 403": [run({ a: always(forbidden) }, FULL_WAIT_MS), run({ a: always(forbidden) }, SHORT_WAIT_MS)],
-  "failed, connecting again hangs": [
-    run({ a: { ...always(forbidden), reconnectMs: NEVER } }, FULL_WAIT_MS),
-    run({ a: { ...always(forbidden), reconnectMs: NEVER } }, SHORT_WAIT_MS),
-  ],
-  "never answers": [run({ a: slow(NEVER) }, FULL_WAIT_MS), run({ a: slow(NEVER) }, SHORT_WAIT_MS)],
+  "failed with 403": failedTwice(always(forbidden), [run({ a: always(forbidden) }, SHORT_WAIT_MS)]),
+  "failed, connecting again hangs": failedTwice(hanging, [run({ a: hanging }, SHORT_WAIT_MS)]),
+  "never answers": failedTwice(slow(NEVER), [run({ a: slow(NEVER) }, SHORT_WAIT_MS)]),
   "fails, then can connect after 8 s of a first run": [run({ a: failsUntil(8_000) }, 12_000, ["a"])],
-  "failed, then works": [run({ a: always(forbidden) }, FULL_WAIT_MS), run({ a: always(connected) }, 0, ["a"])],
-  "failed, then connects at 8 s, then slow": [
-    run({ a: always(forbidden) }, FULL_WAIT_MS),
-    run({ a: failsUntil(8_000) }, SHORT_WAIT_MS, [], { connectedLater: ["a"], workMs: 10_000 }),
-    run({ a: slow(10_000) }, 10_000, ["a"]),
+  "failed once, then ready after 10 s": [run({ a: always(forbidden) }, FULL_WAIT_MS), readyAfterTenSeconds],
+  "never answered once, then ready after 10 s": [run({ a: slow(NEVER) }, FULL_WAIT_MS), readyAfterTenSeconds],
+  "failed once in two runs at the same time, then ready after 10 s": [
+    run({ a: always(forbidden) }, FULL_WAIT_MS, [], { copies: 2 }),
+    readyAfterTenSeconds,
   ],
-  "never answered, then slow": [
-    run({ a: slow(NEVER) }, FULL_WAIT_MS),
-    run({ a: slow(10_000) }, SHORT_WAIT_MS, [], { connectedLater: ["a"], workMs: 10_000 }),
-    run({ a: slow(10_000) }, 10_000, ["a"]),
-  ],
-  "never answered, then slow with a short run": [
-    run({ a: slow(NEVER) }, FULL_WAIT_MS),
-    run({ a: slow(10_000) }, SHORT_WAIT_MS),
-    run({ a: slow(10_000) }, 10_000, ["a"]),
-  ],
-  "failed for four runs, only the second is long": [
+  "failed, connected, failed, then ready after 10 s": [
     run({ a: always(forbidden) }, FULL_WAIT_MS),
-    run({ a: always(forbidden) }, SHORT_WAIT_MS, [], { workMs: 29_000 }),
-    run({ a: always(forbidden) }, SHORT_WAIT_MS),
+    run({ a: always(connected) }, 0, ["a"]),
     run({ a: always(forbidden) }, FULL_WAIT_MS),
+    readyAfterTenSeconds,
   ],
-  "failed, then settings change": [
+  "failed, ended early, failed, then ready after 10 s": [
     run({ a: always(forbidden) }, FULL_WAIT_MS),
+    run({ a: always(forbidden) }, 1_000, [], { stopAfterMs: 1_000 }),
+    run({ a: always(forbidden) }, FULL_WAIT_MS),
+    readyAfterTenSeconds,
+  ],
+  "failed, settings change, failed, then ready after 10 s": [
+    run({ a: always(forbidden) }, FULL_WAIT_MS),
+    run({ a: always(forbidden) }, FULL_WAIT_MS, [], { header: "new" }),
     run({ a: slow(10_000) }, 10_000, ["a"], { header: "new" }),
   ],
-  "one failed and one slow": [
+  "failed twice, then works": failedTwice(always(forbidden), [run({ a: always(connected) }, 0, ["a"])]),
+  "failed twice, then settings change": failedTwice(always(forbidden), [
+    run({ a: slow(10_000) }, 10_000, ["a"], { header: "new" }),
+  ]),
+  "failed twice, then recovers in a long run": failedTwice(always(forbidden), [
+    run({ a: slow(5_000) }, SHORT_WAIT_MS, [], { connectedLater: ["a"], workMs: 5_000 }),
+    readyAfterTenSeconds,
+  ]),
+  "failed twice, then a run ends early": failedTwice(always(forbidden), [
+    run({ a: slow(10_000) }, SHORT_WAIT_MS),
+    readyAfterTenSeconds,
+  ]),
+  "failed for four runs, the third is long": failedTwice(always(forbidden), [
+    run({ a: always(forbidden) }, SHORT_WAIT_MS, [], { workMs: 29_000 }),
+    run({ a: always(forbidden) }, SHORT_WAIT_MS),
+  ]),
+  "one failed and one ready after 10 s": [
+    run({ a: always(forbidden), b: slow(10_000) }, FULL_WAIT_MS, ["b"]),
     run({ a: always(forbidden), b: slow(10_000) }, FULL_WAIT_MS, ["b"]),
     run({ a: always(forbidden), b: slow(10_000) }, 10_000, ["b"]),
   ],
@@ -162,13 +183,20 @@ async function measure(cwd: string, prefix: string, planned: Run) {
   );
   client.start();
   const startedAt = performance.now();
-  const threadId = await runCauseEffect(
+  const started = runCauseEffect(
     client.request(
       "thread/start",
       { cwd, model: "claude-haiku-5-5", developerInstructions: "", persistSession: false },
       (value) => getString(getRecord(value, "thread"), "id"),
     ),
   );
+  if (planned.stopAfterMs) {
+    const ended = started.catch(() => null);
+    const startedEarly = await Promise.race([ended.then(() => true), sleep(planned.stopAfterMs, false)]);
+    await runCauseEffect(client.stop());
+    return { waitedMs: planned.stopAfterMs, connectedAtStart: [], connectedLater: [], ok: !startedEarly };
+  }
+  const threadId = await started;
   const waitedMs = Math.round(performance.now() - startedAt);
   const connectedAtStart = fake.connectedNames();
   if (planned.workMs) await sleep(planned.workMs);
@@ -179,14 +207,17 @@ async function measure(cwd: string, prefix: string, planned: Run) {
     Math.abs(waitedMs - planned.waitMs) <= TOLERANCE_MS &&
     connectedAtStart.join() === planned.connectedAtStart.join() &&
     connectedLater.join() === (planned.connectedLater ?? planned.connectedAtStart).join();
-  return { waitedMs, plannedMs: planned.waitMs, connectedAtStart, connectedLater, ok };
+  return { waitedMs, connectedAtStart, connectedLater, ok };
 }
 
 const cwd = await mkdtemp(join(tmpdir(), "openbot-routine-mcp-"));
 const results = await Promise.all(
   Object.entries(CASES).map(async ([name, runs], index) => {
     const measured = [];
-    for (const planned of runs) measured.push(await measure(cwd, `case${index}`, planned));
+    for (const planned of runs) {
+      const copies = Array.from({ length: planned.copies ?? 1 }, () => measure(cwd, `case${index}`, planned));
+      measured.push(...(await Promise.all(copies)));
+    }
     return { name, runs: measured };
   }),
 );
