@@ -37,7 +37,11 @@
     .computer-control-dot,
     .trace-row[data-running] .trace-span-name,
     .trace-bar[data-running],
+    .task-list-mark[data-state="active"],
     .task-list-item[data-state="active"] .task-list-item-text,
+    .subagents-status[data-state="running"] .subagents-status-icon,
+    .chat-action-target-status-in-progress .ui-marker-icon svg,
+    .trace-spinner,
     .awaiting-replies-item[data-state="active"] .awaiting-replies-state-label,
     [data-wait-state="resuming"] .open-waits-row-state
   ) {
